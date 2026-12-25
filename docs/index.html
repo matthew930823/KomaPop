@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KomaPop — 手持拍實體日漫的繁體中文翻譯工具</title>
+  <style>
+    :root {
+      --bg: #101411;
+      --surface: #181d19;
+      --surface-alt: #1f2621;
+      --border: #2f3831;
+      --primary: #86d8a2;
+      --on-primary: #062815;
+      --paper: #ede6d6;
+      --text: #eceee9;
+      --muted: #a6b0a8;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a {
+      color: var(--primary);
+      text-decoration: none;
+    }
+
+    a:hover {
+      text-decoration: underline;
+    }
+
+    .container {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 40px 20px 64px;
+    }
+
+    .hero {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 18px;
+      padding-bottom: 32px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .hero-top {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+    }
+
+    .app-icon {
+      width: 76px;
+      height: 76px;
+      border-radius: 17px;
+      border: 1px solid var(--border);
+      display: block;
+      flex-shrink: 0;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 2rem;
+      letter-spacing: -0.02em;
+      color: var(--paper);
+      line-height: 1.15;
+    }
+
+    .meta {
+      margin: 4px 0 0;
+      font-size: 0.875rem;
+      color: var(--muted);
+    }
+
+    .lead {
+      margin: 0;
+      font-size: 1.05rem;
+      color: var(--text);
+      max-width: 620px;
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 4px;
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background-color: var(--primary);
+      color: var(--on-primary);
+      font-weight: 700;
+      font-size: 0.95rem;
+      padding: 12px 22px;
+      border-radius: 6px;
+      border: 1px solid var(--primary);
+      transition: opacity 0.15s ease;
+    }
+
+    .btn-primary:hover {
+      opacity: 0.9;
+      text-decoration: none;
+    }
+
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background-color: var(--surface);
+      color: var(--text);
+      font-weight: 600;
+      font-size: 0.95rem;
+      padding: 12px 18px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+    }
+
+    .btn-secondary:hover {
+      background-color: var(--surface-alt);
+      text-decoration: none;
+    }
+
+    section {
+      padding: 32px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    section:last-of-type {
+      border-bottom: none;
+    }
+
+    h2 {
+      margin: 0 0 16px;
+      font-size: 1.25rem;
+      color: var(--paper);
+      font-weight: 700;
+    }
+
+    .gallery {
+      display: flex;
+      gap: 14px;
+      overflow-x: auto;
+      padding-bottom: 10px;
+      scroll-snap-type: x mandatory;
+    }
+
+    .shot {
+      flex: 0 0 205px;
+      scroll-snap-align: start;
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    .shot img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .shot figcaption {
+      padding: 8px 10px;
+      font-size: 0.8rem;
+      color: var(--muted);
+      text-align: center;
+      border-top: 1px solid var(--border);
+    }
+
+    .caption-note {
+      margin: 10px 0 0;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+
+    .steps {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .step {
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 16px;
+    }
+
+    .step-num {
+      display: inline-block;
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--on-primary);
+      background-color: var(--primary);
+      padding: 2px 8px;
+      border-radius: 4px;
+      margin-bottom: 8px;
+    }
+
+    .step h3 {
+      margin: 0 0 6px;
+      font-size: 1rem;
+      color: var(--paper);
+    }
+
+    .step p {
+      margin: 0;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+
+    .features {
+      margin: 0;
+      padding-left: 20px;
+      color: var(--text);
+      font-size: 0.95rem;
+    }
+
+    .features li {
+      margin-bottom: 8px;
+    }
+
+    .features strong {
+      color: var(--paper);
+    }
+
+    .note-box {
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--primary);
+      border-radius: 6px;
+      padding: 14px 16px;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+
+    .note-box p {
+      margin: 0 0 8px;
+    }
+
+    .note-box p:last-child {
+      margin-bottom: 0;
+    }
+
+    footer {
+      margin-top: 24px;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <header class="hero">
+      <div class="hero-top">
+        <img class="app-icon" src="assets/komapop-icon.png" alt="KomaPop 圖示" />
+        <div>
+          <h1>KomaPop</h1>
+          <p class="meta">Android 8.0 以上 · v1.3 · 免費開源</p>
+        </div>
+      </div>
+      <p class="lead">
+        拿手機拍實體日本漫畫就能看繁體中文翻譯的小工具。走自己的 Google AI Studio 免費額度，支援直排覆蓋、連拍背景翻譯與日文語音朗讀。
+      </p>
+      <div class="actions">
+        <a class="btn-primary" href="https://github.com/matthew930823/KomaPop/releases/latest/download/KomaPop-v1.3.apk">
+          下載 Android APK (v1.3)
+        </a>
+        <a class="btn-secondary" href="https://github.com/matthew930823/KomaPop">
+          前往 GitHub 原始碼
+        </a>
+      </div>
+    </header>
+
+    <section>
+      <h2>介面預覽</h2>
+      <div class="gallery">
+        <figure class="shot">
+          <img src="screenshots/camera.webp" alt="相機連拍與背景隊列" loading="lazy" />
+          <figcaption>連拍模式與背景隊列</figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="screenshots/reader-overlay.webp" alt="漢化覆蓋直排閱讀" loading="lazy" />
+          <figcaption>漢化覆蓋直排閱讀</figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="screenshots/reader-script.webp" alt="編號腳本模式" loading="lazy" />
+          <figcaption>編號腳本對照模式</figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="screenshots/books.webp" alt="書櫃與譯名表" loading="lazy" />
+          <figcaption>書櫃與角色譯名表</figcaption>
+        </figure>
+      </div>
+      <p class="caption-note">以上為介面設計預覽圖；實際翻譯結果會依拍攝光線、角度與作品內容略有不同。</p>
+    </section>
+
+    <section>
+      <h2>3 步驟開始用</h2>
+      <ol class="steps">
+        <li class="step">
+          <span class="step-num">步驟 1</span>
+          <h3>安裝 APK</h3>
+          <p>點擊上方按鈕下載安裝檔。若手機提示「未知來源應用程式」，允許瀏覽器或檔案管理員安裝即可。</p>
+        </li>
+        <li class="step">
+          <span class="step-num">步驟 2</span>
+          <h3>領免費 API Key</h3>
+          <p>到 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a> 登入 Google 帳號，按 Create API key 就能免費拿到（不用綁信用卡）。</p>
+        </li>
+        <li class="step">
+          <span class="step-num">步驟 3</span>
+          <h3>貼上就能拍</h3>
+          <p>打開 KomaPop → 右上角設定貼上 Key 儲存，回到相機輸入這次要看的漫畫書名就能開始翻譯。</p>
+        </li>
+      </ol>
+    </section>
+
+    <section>
+      <h2>主要功能</h2>
+      <ul class="features">
+        <li><strong>漢化覆蓋 / 編號腳本一鍵切換：</strong>覆蓋模式直接直排嵌進氣泡裡（長按眼睛鈕可看原圖）；腳本模式方便對照日文原文與補充註解。</li>
+        <li><strong>單拍即看 / 連拍模式：</strong>連拍或相簿一次多選照片，背景會依序把前一頁劇情帶給下一頁翻，拍幾頁就能先往前看。</li>
+        <li><strong>跨頁直橫拍偵測：</strong>橫拍或直拍雙頁漫畫都會自動對應書頁方向。</li>
+        <li><strong>日文語音朗讀：</strong>點開氣泡就能聽日文念法，支援 0.75x 慢速播放，適合順便練聽力。</li>
+        <li><strong>分本保存與自動接力：</strong>依作品分開保存翻譯紀錄與譯名表，多組免費模型塞車或滿額時會自動切換。</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>隱私與常見問題</h2>
+      <div class="note-box">
+        <p><strong>資料會傳到哪裡？</strong>API Key、書櫃資料與拍下的漫畫頁面只存在你的手機裡。App 直接呼叫 Google AI Studio API，沒有中繼伺服器，也不會收集任何資料。</p>
+        <p><strong>需要裝日文語音包嗎？</strong>如果你點「朗讀日文」沒聲音，只要到 Android 系統設定 → 語言與語音輸出，下載日文語音即可。</p>
+        <p><strong>更新會覆蓋掉原本的紀錄嗎？</strong>會使用同一個正式簽名，以後從 <a href="https://github.com/matthew930823/KomaPop/releases" target="_blank" rel="noopener">Releases</a> 下載新版直接覆蓋安裝，原本存的 Key 和書櫃都會保留。</p>
+      </div>
+    </section>
+
+    <footer>
+      <p>KomaPop · <a href="https://github.com/matthew930823/KomaPop">GitHub</a> · <a href="https://github.com/matthew930823/KomaPop/releases">所有版本</a></p>
+    </footer>
+  </main>
+</body>
+</html>
