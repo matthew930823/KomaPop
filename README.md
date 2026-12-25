@@ -16,9 +16,9 @@
 ## 實際畫面
 
 <p align="center">
-  <img src="docs/screenshots/overlay-page12.png" width="240" alt="漢化覆蓋直排翻譯" />
-  <img src="docs/screenshots/script-mode.png" width="240" alt="編號腳本、文法與朗讀" />
-  <img src="docs/screenshots/overlay-page1.png" width="240" alt="直排嵌字與新專有名詞提示" />
+  <img src="docs/screenshots/overlay-page1.png" width="240" alt="漢化覆蓋直排翻譯" />
+  <img src="docs/screenshots/script-mode.png" width="240" alt="編號腳本與原文對照" />
+  <img src="docs/screenshots/study-breakdown.png" width="240" alt="單字文法拆解與發音" />
 </p>
 
 ## 怎麼開始用
