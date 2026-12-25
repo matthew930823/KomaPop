@@ -222,20 +222,20 @@ internal fun computeExpandedBubbleRect(
     isVertical: Boolean,
     density: Float,
 ): DisplayRect {
-    // Baseline expansion cleanly hides original furigana & outer strokes around tight box_2d bounds
-    var expandX = (mapped.width * 0.08f).coerceIn(4f * density, 12f * density)
-    var expandY = (mapped.height * 0.08f).coerceIn(4f * density, 12f * density)
+    // Moderate expansion hides furigana/strokes without swallowing neighboring bubbles
+    var expandX = (mapped.width * 0.05f).coerceIn(2f * density, 7f * density)
+    var expandY = (mapped.height * 0.05f).coerceIn(2f * density, 7f * density)
 
-    // Adaptive breathing boost when dense translated text barely fits the bubble area
+    // Gentle breathing boost only when text is very cramped inside the bubble
     if (textLength > 0) {
         val currentW = mapped.width + expandX * 2f
         val currentH = mapped.height + expandY * 2f
-        val targetMinCell = 11.5f * density
-        val neededArea = textLength * targetMinCell * targetMinCell * 1.45f
+        val targetMinCell = 10f * density
+        val neededArea = textLength * targetMinCell * targetMinCell * 1.35f
         if (currentW * currentH < neededArea) {
-            val extraCap = 16f * density
-            val boostX = (mapped.width * (if (isVertical) 0.18f else 0.14f)).coerceAtMost(extraCap)
-            val boostY = (mapped.height * (if (isVertical) 0.14f else 0.18f)).coerceAtMost(extraCap)
+            val extraCap = 6f * density
+            val boostX = (mapped.width * (if (isVertical) 0.10f else 0.08f)).coerceAtMost(extraCap)
+            val boostY = (mapped.height * (if (isVertical) 0.08f else 0.10f)).coerceAtMost(extraCap)
             expandX += boostX
             expandY += boostY
         }

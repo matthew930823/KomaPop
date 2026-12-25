@@ -29,7 +29,7 @@ object MangaPromptBuilder {
             } else {
                 appendLine("5. 略過背景擬聲詞／狀聲詞（SFX），只翻譯對話、內心、旁白與手寫文字。類別（type）：DIALOGUE（預設可省略）、THOUGHT、NARRATION、HANDWRITTEN。")
             }
-            appendLine("6. 座標 box_2d：[ymin,xmin,ymax,xmax]（0~1000 整數），完整包住對話框內所有日文文字與旁注振假名（勿殘留原字露出），勿包入黑框線或人臉。方向 orientation 填 VERTICAL 或 HORIZONTAL。")
+            appendLine("6. 座標 box_2d：[ymin,xmin,ymax,xmax]（0~1000 整數，左緣 xmin=0、右緣 xmax=1000、頂緣 ymin=0、底緣 ymax=1000），必須精準對應圖片中該段日文實際位置並完整包住文字與振假名；跨越多分格時，左側分格的 xmin 必小於右側分格，切勿把不同分格的氣泡重疊在同一區座標，也勿包入黑框線或人臉。方向 orientation 填 VERTICAL 或 HORIZONTAL。")
             appendLine("7. 只輸出單行精簡 JSON（勿換行、勿縮排、勿加 Markdown 標記），省略空白或預設欄位以加速輸出。")
         }.trim()
 
@@ -54,7 +54,8 @@ object MangaPromptBuilder {
                 }
             }
             appendLine("回傳格式（單行精簡 JSON）：")
-            appendLine("""{"page_summary":"20字內單句簡述","bubbles":[{"id":1,"box_2d":[120,680,290,810],"orientation":"VERTICAL","jp":"乾淨日文原文","zh":"自然台灣繁中翻譯"}]}""")
+            appendLine("""{"page_summary":"20字內單句簡述","bubbles":[{"id":1,"box_2d":["ymin","xmin","ymax","xmax"],"orientation":"VERTICAL","jp":"乾淨日文原文","zh":"自然台灣繁中翻譯"}]}""")
+            appendLine("※ box_2d 請填入實際 0~1000 整數座標（嚴格依每個氣泡在原圖中的真實位置，不可照抄範例或把多個分格堆在一起）。")
             appendLine("欄位省略規則：")
             appendLine("- type：一般對話（DIALOGUE）請直接省略；僅 THOUGHT/NARRATION/HANDWRITTEN${if (includeSfx) "/SFX" else ""} 才輸出。")
             appendLine("- speaker、reading、note：無明確內容時直接省略，勿輸出空字串（note 僅在雙關或關鍵文化梗時填寫且限 15 字內）。")

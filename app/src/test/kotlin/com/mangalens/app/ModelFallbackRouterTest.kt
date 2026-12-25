@@ -216,8 +216,10 @@ class ModelFallbackRouterTest {
     fun defaultCatalogUsesBalancedFastestOrderAndGemma4ThinkingSupport() {
         val defaults = DefaultModelCatalog.defaultModels
         assertEquals("gemini-helium", defaults[0].id)
-        assertEquals("gemini-3.5-flash-lite", defaults[1].id)
-        assertEquals("gemini-3.1-flash-lite", defaults[2].id)
+        assertEquals("gemini-3.8-flash", defaults[1].id)
+        assertEquals("gemini-4-hydrogen", defaults[2].id)
+        assertEquals("gemini-3.6-flash", defaults[3].id)
+        assertEquals("gemini-3.5-flash-lite", defaults[4].id)
         assertTrue(defaults.first { it.id == "gemma-4-31b-it" }.supportsThinkingLevel)
         assertTrue(defaults.first { it.id == "gemma-4-26b-a4b-it" }.supportsThinkingLevel)
     }

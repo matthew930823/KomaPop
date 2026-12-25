@@ -210,7 +210,7 @@ class LocalStore(context: Context) {
         private const val KEY_CAPTURE_MODE = "capture_mode"
         private const val KEY_ACTIVE_BOOK_ID = "active_book_id"
         private const val KEY_MODEL_CATALOG_VERSION = "model_catalog_version"
-        private const val CURRENT_MODEL_CATALOG_VERSION = 2
+        private const val CURRENT_MODEL_CATALOG_VERSION = 3
         private const val MAX_RECENT_SUMMARIES = 3
     }
 }

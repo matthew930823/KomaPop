@@ -60,4 +60,12 @@ class MangaPromptBuilderTest {
         assertTrue(prompt.userPrompt.contains("省略規則"))
         assertTrue(prompt.userPrompt.contains("直接省略"))
     }
+
+    @Test
+    fun avoidsHardcodedNumericCoordinatesInSchemaExample() {
+        val book = MangaBook(id = "hanako", title = "地縛少年花子君")
+        val prompt = MangaPromptBuilder.build(book, isDoublePage = false)
+        assertTrue(prompt.userPrompt.contains("""["ymin","xmin","ymax","xmax"]"""))
+        assertFalse(prompt.userPrompt.contains("680,290,810"))
+    }
 }

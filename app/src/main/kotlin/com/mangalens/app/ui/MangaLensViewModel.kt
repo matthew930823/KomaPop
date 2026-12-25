@@ -496,10 +496,11 @@ class MangaLensViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                     _uiState.update { state ->
                         val isSamePage = state.currentHistoryPageId == pageId
+                        val refreshedPages = updatedPages
                         state.copy(
                             modelStates = result.updatedStates,
-                            activeBookPages = if (updatedPages != null && state.activeBook.id == bookId) {
-                                updatedPages!!
+                            activeBookPages = if (refreshedPages != null && state.activeBook.id == bookId) {
+                                refreshedPages
                             } else {
                                 state.activeBookPages
                             },

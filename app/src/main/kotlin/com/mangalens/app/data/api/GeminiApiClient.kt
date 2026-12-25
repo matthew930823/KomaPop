@@ -62,7 +62,8 @@ class GeminiApiClient(
         )
         val base64Image = Base64.encodeToString(request.jpegBytes, Base64.NO_WRAP)
 
-        var profile = profileCache[model.id] ?: defaultProfileFor(model)
+        val cacheKey = "img:${model.id}"
+        var profile = profileCache[cacheKey] ?: defaultProfileFor(model, preferredThinking = ThinkingMode.LOW)
         var attemptResult = executeWithProfile(model.id, request.apiKey, promptPair, base64Image, profile, request.isDoublePage)
 
         var downgrades = 0
@@ -70,13 +71,13 @@ class GeminiApiClient(
             val nextProfile = downgradeProfileOn400(profile, attemptResult.body) ?: break
             if (nextProfile == profile) break
             profile = nextProfile
-            profileCache[model.id] = profile
+            profileCache[cacheKey] = profile
             downgrades++
             attemptResult = executeWithProfile(model.id, request.apiKey, promptPair, base64Image, profile, request.isDoublePage)
         }
 
         if (attemptResult is RawHttpResult.HttpSuccess) {
-            profileCache[model.id] = profile
+            profileCache[cacheKey] = profile
         }
 
         val latencyMs = System.currentTimeMillis() - startMs
@@ -119,7 +120,8 @@ class GeminiApiClient(
             bookTitle = request.bookTitle,
         )
 
-        var profile = profileCache[model.id] ?: defaultProfileFor(model)
+        val cacheKey = "study:${model.id}"
+        var profile = profileCache[cacheKey] ?: defaultProfileFor(model, preferredThinking = ThinkingMode.MINIMAL)
         var attemptResult = executeWithProfile(
             modelId = model.id,
             apiKey = request.apiKey,
@@ -136,7 +138,7 @@ class GeminiApiClient(
             val nextProfile = downgradeProfileOn400(profile, attemptResult.body) ?: break
             if (nextProfile == profile) break
             profile = nextProfile
-            profileCache[model.id] = profile
+            profileCache[cacheKey] = profile
             downgrades++
             attemptResult = executeWithProfile(
                 modelId = model.id,
@@ -151,7 +153,7 @@ class GeminiApiClient(
         }
 
         if (attemptResult is RawHttpResult.HttpSuccess) {
-            profileCache[model.id] = profile
+            profileCache[cacheKey] = profile
         }
 
         val latencyMs = System.currentTimeMillis() - startMs
@@ -201,10 +203,13 @@ class GeminiApiClient(
         return executePost(modelId, apiKey, payload)
     }
 
-    private fun defaultProfileFor(model: ModelConfig): ModelPayloadProfile = ModelPayloadProfile(
+    private fun defaultProfileFor(
+        model: ModelConfig,
+        preferredThinking: ThinkingMode,
+    ): ModelPayloadProfile = ModelPayloadProfile(
         useSystemInstruction = model.supportsSystemInstruction,
         useJsonMimeType = model.supportsJsonMimeType,
-        thinkingMode = if (model.supportsThinkingLevel) ThinkingMode.MINIMAL else ThinkingMode.NONE,
+        thinkingMode = if (model.supportsThinkingLevel) preferredThinking else ThinkingMode.NONE,
     )
 
     suspend fun listAvailableModels(apiKey: String): Result<List<DiscoveredModel>> = withContext(Dispatchers.IO) {
