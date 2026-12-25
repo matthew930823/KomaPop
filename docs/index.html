@@ -152,20 +152,33 @@
     }
 
     .gallery {
-      display: flex;
-      gap: 14px;
-      overflow-x: auto;
-      padding-bottom: 10px;
-      scroll-snap-type: x mandatory;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
     }
 
     .shot {
-      flex: 0 0 205px;
-      scroll-snap-align: start;
+      margin: 0;
+      width: 100%;
       background-color: var(--surface);
       border: 1px solid var(--border);
       border-radius: 8px;
       overflow: hidden;
+    }
+
+    @media (max-width: 619px) {
+      .gallery {
+        display: flex;
+        gap: 12px;
+        overflow-x: auto;
+        padding-bottom: 10px;
+        scroll-snap-type: x mandatory;
+      }
+
+      .shot {
+        flex: 0 0 78%;
+        scroll-snap-align: start;
+      }
     }
 
     .shot img {
@@ -176,16 +189,10 @@
 
     .shot figcaption {
       padding: 8px 10px;
-      font-size: 0.8rem;
+      font-size: 0.82rem;
       color: var(--muted);
       text-align: center;
       border-top: 1px solid var(--border);
-    }
-
-    .caption-note {
-      margin: 10px 0 0;
-      font-size: 0.82rem;
-      color: var(--muted);
     }
 
     .steps {
@@ -291,26 +298,21 @@
     </header>
 
     <section>
-      <h2>介面預覽</h2>
+      <h2>實際畫面</h2>
       <div class="gallery">
         <figure class="shot">
-          <img src="screenshots/camera.webp" alt="相機連拍與背景隊列" loading="lazy" />
-          <figcaption>連拍模式與背景隊列</figcaption>
+          <img src="screenshots/overlay-page12.png" alt="漢化覆蓋直排翻譯" loading="lazy" />
+          <figcaption>漢化覆蓋直排翻譯</figcaption>
         </figure>
         <figure class="shot">
-          <img src="screenshots/reader-overlay.webp" alt="漢化覆蓋直排閱讀" loading="lazy" />
-          <figcaption>漢化覆蓋直排閱讀</figcaption>
+          <img src="screenshots/script-mode.png" alt="編號腳本、文法與朗讀" loading="lazy" />
+          <figcaption>編號腳本・文法與朗讀</figcaption>
         </figure>
         <figure class="shot">
-          <img src="screenshots/reader-script.webp" alt="編號腳本模式" loading="lazy" />
-          <figcaption>編號腳本對照模式</figcaption>
-        </figure>
-        <figure class="shot">
-          <img src="screenshots/books.webp" alt="書櫃與譯名表" loading="lazy" />
-          <figcaption>書櫃與角色譯名表</figcaption>
+          <img src="screenshots/overlay-page1.png" alt="直排嵌字與專有名詞提示" loading="lazy" />
+          <figcaption>直排嵌字與專有名詞提示</figcaption>
         </figure>
       </div>
-      <p class="caption-note">以上為介面設計預覽圖；實際翻譯結果會依拍攝光線、角度與作品內容略有不同。</p>
     </section>
 
     <section>

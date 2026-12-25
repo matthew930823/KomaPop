@@ -13,16 +13,13 @@
 
 市面上的漫畫翻譯 App 翻出來的口吻大多有點怪，直排氣泡也常排得很難看，乾脆自己寫一個 Android 工具。直接用自己的 Google AI Studio 免費額度，不用訂閱也不用付費。
 
-## 介面預覽
+## 實際畫面
 
 <p align="center">
-  <img src="docs/screenshots/camera.webp" width="190" alt="相機連拍與背景翻譯進度" />
-  <img src="docs/screenshots/reader-overlay.webp" width="190" alt="漢化覆蓋直排閱讀" />
-  <img src="docs/screenshots/reader-script.webp" width="190" alt="編號腳本模式" />
-  <img src="docs/screenshots/books.webp" width="190" alt="書櫃與譯名表" />
+  <img src="docs/screenshots/overlay-page12.png" width="240" alt="漢化覆蓋直排翻譯" />
+  <img src="docs/screenshots/script-mode.png" width="240" alt="編號腳本、文法與朗讀" />
+  <img src="docs/screenshots/overlay-page1.png" width="240" alt="直排嵌字與新專有名詞提示" />
 </p>
-
-<sub>註：以上為目前介面的設計預覽圖，實際翻譯結果會依拍攝的光線、角度與選用的漫畫內容而有所不同。</sub>
 
 ## 怎麼開始用
 
