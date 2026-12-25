@@ -5,7 +5,9 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.mangalens.app.KomaPopApplication
 import com.mangalens.app.data.api.DiscoveredModel
+import com.mangalens.app.service.QueueEvent
 import com.mangalens.app.data.api.GeminiApiClient
 import com.mangalens.app.data.model.AppPreferences
 import com.mangalens.app.data.model.CaptureMode
@@ -39,10 +41,7 @@ import com.mangalens.app.data.storage.LocalStore
 import com.mangalens.app.data.storage.VocabStore
 import com.mangalens.app.util.ImageProcessor
 import com.mangalens.app.util.JapaneseTtsManager
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -130,18 +129,13 @@ data class MangaLensUiState(
         }
 }
 
-private data class QueuedTranslationJob(
-    val bookId: String,
-    val pageId: String,
-    val forcedModelId: String? = null,
-)
-
 class MangaLensViewModel(application: Application) : AndroidViewModel(application) {
-    private val store = LocalStore(application)
-    private val historyStore = HistoryStore(File(application.filesDir, "history"))
-    private val vocabStore = VocabStore(application.filesDir)
-    private val apiClient = GeminiApiClient()
-    private val router = ModelFallbackRouter(invoker = apiClient, studyInvoker = apiClient)
+    private val coordinator = (application as KomaPopApplication).coordinator
+    private val store = coordinator.store
+    private val historyStore = coordinator.historyStore
+    private val vocabStore = coordinator.vocabStore
+    private val apiClient = coordinator.apiClient
+    private val router = coordinator.router
     private val ttsManager = JapaneseTtsManager(application)
 
     private val _uiState = MutableStateFlow(MangaLensUiState())
@@ -149,21 +143,12 @@ class MangaLensViewModel(application: Application) : AndroidViewModel(applicatio
 
     private var shutterAction: (() -> Unit)? = null
 
-    private val queueLock = Any()
-    private val translationQueue = ArrayDeque<QueuedTranslationJob>()
-    private val queueSignal = Channel<Unit>(Channel.CONFLATED)
-    private var activeJobBookAndPage: Pair<String, String>? = null
-    private var activeWorkerTranslateJob: Job? = null
-
     init {
         val prefs = store.loadPreferences()
         val books = store.loadBooks()
         val models = store.loadModelConfigs()
         val states = router.refreshStatesForToday(store.loadModelStates())
         store.saveModelStates(states)
-
-        // Reset any stale PENDING / TRANSLATING records left over from a previous process kill
-        books.forEach { book -> historyStore.resetStuckTranslatingPages(book.id) }
 
         val activeId = books.firstOrNull { it.id == prefs.activeBookId }?.id
             ?: books.firstOrNull()?.id
@@ -194,174 +179,50 @@ class MangaLensViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
 
-        // Single strictly sequential background translation consumer
+        // Sync live background translation events from process-scoped coordinator
         viewModelScope.launch {
-            runTranslationWorker()
-        }
-    }
-
-    private suspend fun runTranslationWorker() {
-        for (signal in queueSignal) {
-            while (true) {
-                val job = synchronized(queueLock) {
-                    if (translationQueue.isEmpty()) {
-                        activeJobBookAndPage = null
-                        null
-                    } else {
-                        translationQueue.removeFirst().also {
-                            activeJobBookAndPage = it.bookId to it.pageId
-                        }
-                    }
-                } ?: break
-
-                try {
-                    processQueuedJob(job)
-                } catch (_: CancellationException) {
-                    // Single page was canceled (e.g., deleted); continue loop cleanly
-                } catch (err: Exception) {
-                    val msg = err.message?.takeIf { it.isNotBlank() } ?: "翻譯過程發生錯誤，請點擊重試"
-                    markJobFailed(job, msg, emptyList(), _uiState.value.modelStates)
-                } finally {
-                    synchronized(queueLock) {
-                        activeWorkerTranslateJob = null
-                        if (activeJobBookAndPage == (job.bookId to job.pageId)) {
-                            activeJobBookAndPage = null
-                        }
-                    }
-                }
+            coordinator.events.collect { event ->
+                handleQueueEvent(event)
             }
         }
     }
 
-    private suspend fun processQueuedJob(job: QueuedTranslationJob) {
-        val targetRecord = withContext(Dispatchers.IO) {
-            historyStore.loadPages(job.bookId).firstOrNull { it.id == job.pageId }
-        } ?: return
-
-        val updatedTranslatingRecord = withContext(Dispatchers.IO) {
-            historyStore.updatePageStatus(
-                bookId = job.bookId,
-                pageId = job.pageId,
-                status = PageTranslationStatus.TRANSLATING,
-                errorMessage = null,
-            )
-        } ?: return
-
-        val pagesAfterStart = withContext(Dispatchers.IO) {
-            historyStore.loadPages(job.bookId)
-        }
-        _uiState.update { state ->
-            val isCurrentActiveBook = state.activeBook.id == job.bookId
-            val isViewingPage = state.currentHistoryPageId == job.pageId && state.currentScreen == AppScreen.READER
-            state.copy(
-                activeBookPages = if (isCurrentActiveBook) pagesAfterStart else state.activeBookPages,
-                isTranslating = if (isViewingPage) true else state.isTranslating,
-                currentPageStatus = if (isViewingPage) PageTranslationStatus.TRANSLATING else state.currentPageStatus,
-                translationError = if (isViewingPage) null else state.translationError,
-            )
-        }
-
-        val prefsSnapshot = _uiState.value.preferences
-        val jpegBytes = withContext(Dispatchers.IO) {
-            val imgFile = historyStore.resolveImageFile(job.bookId, updatedTranslatingRecord.imageFileName)
-            ImageProcessor.prepareFileForApiUpload(
-                file = imgFile,
-                isDoublePage = targetRecord.isDoublePage,
-                enhanceLowLight = prefsSnapshot.enhanceLowLight,
-            )
-        }
-
-        if (jpegBytes == null) {
-            markJobFailed(job, "找不到這頁的圖片檔案", emptyList(), _uiState.value.modelStates)
-            return
-        }
-
-        // Always read the LATEST book snapshot so page N+1 receives page N's freshly appended summary
-        val latestState = _uiState.value
-        val activeBookSnapshot = latestState.books.firstOrNull { it.id == job.bookId } ?: return
-        val req = TranslationRequest(
-            apiKey = latestState.preferences.apiKey,
-            jpegBytes = jpegBytes,
-            book = activeBookSnapshot,
-            isDoublePage = targetRecord.isDoublePage,
-            includeSfx = latestState.preferences.showSfxBadges,
-        )
-
-        var routerResult: RouterResult? = null
-        val childJob = viewModelScope.launch(Dispatchers.IO) {
-            routerResult = router.translate(
-                models = latestState.modelConfigs,
-                stateMap = latestState.modelStates,
-                request = req,
-                forcedModelId = job.forcedModelId,
-                onModelTrying = { model ->
-                    _uiState.update { st ->
-                        if (st.currentHistoryPageId == job.pageId) {
-                            st.copy(activeTryingModelName = model.displayName)
-                        } else {
-                            st
-                        }
-                    }
-                },
-                onStateChanged = { updatedStates ->
-                    store.saveModelStates(updatedStates)
-                    _uiState.update { it.copy(modelStates = updatedStates) }
-                },
-            )
-        }
-        synchronized(queueLock) {
-            activeWorkerTranslateJob = childJob
-        }
-        childJob.join()
-
-        val result = routerResult ?: return
-        // Ensure page wasn't deleted while translating
-        val stillExists = withContext(Dispatchers.IO) {
-            historyStore.loadPages(job.bookId).any { it.id == job.pageId }
-        }
-        if (!stillExists) return
-
-        when (result) {
-            is RouterResult.Success -> {
-                val updatedBooks = if (result.result.pageSummary.isNotBlank()) {
-                    store.appendPageSummary(
-                        books = _uiState.value.books,
-                        bookId = job.bookId,
-                        summary = result.result.pageSummary,
-                    )
-                } else {
-                    _uiState.value.books
-                }
-
-                withContext(Dispatchers.IO) {
-                    historyStore.updatePageTranslation(
-                        bookId = job.bookId,
-                        pageId = job.pageId,
-                        pageSummary = result.result.pageSummary,
-                        bubbles = result.result.bubbles,
-                        newGlossarySuggestions = result.result.newGlossarySuggestions,
-                    )
-                }
-                val updatedPages = withContext(Dispatchers.IO) { historyStore.loadPages(job.bookId) }
-                val updatedCounts = withContext(Dispatchers.IO) {
-                    historyStore.loadPageCounts(updatedBooks.map { it.id })
-                }
-
+    private suspend fun handleQueueEvent(event: QueueEvent) {
+        when (event) {
+            is QueueEvent.PageTranslating -> {
+                val pages = withContext(Dispatchers.IO) { historyStore.loadPages(event.bookId) }
                 _uiState.update { state ->
-                    val isCurrentActiveBook = state.activeBook.id == job.bookId
-                    val isViewingPage = state.currentHistoryPageId == job.pageId
+                    val isCurrentActiveBook = state.activeBook.id == event.bookId
+                    val isViewingPage = state.currentHistoryPageId == event.pageId && state.currentScreen == AppScreen.READER
                     state.copy(
-                        books = updatedBooks,
-                        modelStates = result.updatedStates,
-                        lastAttemptsLog = result.result.attemptsLog,
-                        lastModelUsed = result.result.modelUsed,
-                        lastLatencyMs = result.result.latencyMs,
-                        activeBookPages = if (isCurrentActiveBook) updatedPages else state.activeBookPages,
-                        bookPageCounts = updatedCounts,
+                        activeBookPages = if (isCurrentActiveBook) pages else state.activeBookPages,
+                        isTranslating = if (isViewingPage) true else state.isTranslating,
+                        currentPageStatus = if (isViewingPage) PageTranslationStatus.TRANSLATING else state.currentPageStatus,
+                        translationError = if (isViewingPage) null else state.translationError,
+                    )
+                }
+            }
+
+            is QueueEvent.PageCompleted -> {
+                val pages = withContext(Dispatchers.IO) { historyStore.loadPages(event.bookId) }
+                val counts = withContext(Dispatchers.IO) {
+                    historyStore.loadPageCounts(event.updatedBooks.map { it.id })
+                }
+                _uiState.update { state ->
+                    val isCurrentActiveBook = state.activeBook.id == event.bookId
+                    val isViewingPage = state.currentHistoryPageId == event.pageId
+                    state.copy(
+                        books = event.updatedBooks,
+                        modelStates = event.updatedStates,
+                        lastAttemptsLog = event.result.attemptsLog,
+                        lastModelUsed = event.result.modelUsed,
+                        lastLatencyMs = event.result.latencyMs,
+                        activeBookPages = if (isCurrentActiveBook) pages else state.activeBookPages,
+                        bookPageCounts = counts,
                         isTranslating = if (isViewingPage) false else state.isTranslating,
                         currentPageStatus = if (isViewingPage) PageTranslationStatus.DONE else state.currentPageStatus,
                         activeTryingModelName = if (isViewingPage) null else state.activeTryingModelName,
-                        translationResult = if (isViewingPage) result.result else state.translationResult,
+                        translationResult = if (isViewingPage) event.result else state.translationResult,
                         translationError = if (isViewingPage) null else state.translationError,
                         selectedBubbleId = if (isViewingPage) null else state.selectedBubbleId,
                         currentPageBreakdowns = if (isViewingPage) emptyMap() else state.currentPageBreakdowns,
@@ -372,55 +233,49 @@ class MangaLensViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }
 
-            is RouterResult.Failure -> {
-                markJobFailed(job, result.message, result.attemptsLog, result.updatedStates)
+            is QueueEvent.PageFailed -> {
+                val pages = withContext(Dispatchers.IO) { historyStore.loadPages(event.bookId) }
+                _uiState.update { state ->
+                    val isCurrentActiveBook = state.activeBook.id == event.bookId
+                    val isViewingPage = state.currentHistoryPageId == event.pageId
+                    state.copy(
+                        modelStates = event.updatedStates,
+                        lastAttemptsLog = if (event.attemptsLog.isNotEmpty()) event.attemptsLog else state.lastAttemptsLog,
+                        activeBookPages = if (isCurrentActiveBook) pages else state.activeBookPages,
+                        isTranslating = if (isViewingPage) false else state.isTranslating,
+                        currentPageStatus = if (isViewingPage) PageTranslationStatus.FAILED else state.currentPageStatus,
+                        activeTryingModelName = if (isViewingPage) null else state.activeTryingModelName,
+                        translationError = if (isViewingPage) event.message else state.translationError,
+                    )
+                }
             }
+
+            is QueueEvent.QueueFinished -> Unit
         }
     }
 
-    private suspend fun markJobFailed(
-        job: QueuedTranslationJob,
-        message: String,
-        attemptsLog: List<ModelAttempt>,
-        updatedStates: Map<String, ModelRuntimeState>,
-    ) {
-        withContext(Dispatchers.IO) {
-            historyStore.updatePageStatus(
-                bookId = job.bookId,
-                pageId = job.pageId,
-                status = PageTranslationStatus.FAILED,
-                errorMessage = message,
-            )
-        }
-        val updatedPages = withContext(Dispatchers.IO) { historyStore.loadPages(job.bookId) }
-        _uiState.update { state ->
-            val isCurrentActiveBook = state.activeBook.id == job.bookId
-            val isViewingPage = state.currentHistoryPageId == job.pageId
-            state.copy(
-                modelStates = updatedStates,
-                lastAttemptsLog = if (attemptsLog.isNotEmpty()) attemptsLog else state.lastAttemptsLog,
-                activeBookPages = if (isCurrentActiveBook) updatedPages else state.activeBookPages,
-                isTranslating = if (isViewingPage) false else state.isTranslating,
-                currentPageStatus = if (isViewingPage) PageTranslationStatus.FAILED else state.currentPageStatus,
-                activeTryingModelName = if (isViewingPage) null else state.activeTryingModelName,
-                translationError = if (isViewingPage) message else state.translationError,
-            )
-        }
+    fun shouldRequestNotificationPermission(): Boolean = !store.hasAskedNotificationPermission()
+
+    fun markNotificationPermissionRequested() {
+        store.markNotificationPermissionAsked()
     }
 
-    private fun enqueueJob(job: QueuedTranslationJob, front: Boolean) {
-        synchronized(queueLock) {
-            if (activeJobBookAndPage == (job.bookId to job.pageId)) {
-                return
+    fun openPageFromNotification(bookId: String, pageId: String?) {
+        if (bookId.isBlank()) return
+        viewModelScope.launch {
+            val pages = withContext(Dispatchers.IO) { historyStore.loadPages(bookId) }
+            val nextPrefs = _uiState.value.preferences.copy(activeBookId = bookId)
+            store.savePreferences(nextPrefs)
+            _uiState.update { state ->
+                state.copy(preferences = nextPrefs, activeBookPages = pages)
             }
-            translationQueue.removeAll { it.bookId == job.bookId && it.pageId == job.pageId }
-            if (front) {
-                translationQueue.addFirst(job)
+            val target = pages.firstOrNull { it.id == pageId } ?: pages.firstOrNull()
+            if (target != null) {
+                openHistoryPage(target, returnTo = AppScreen.CAMERA)
             } else {
-                translationQueue.addLast(job)
+                navigateTo(AppScreen.CAMERA)
             }
         }
-        queueSignal.trySend(Unit)
     }
 
     fun speakBubble(bubbleId: Int, japaneseText: String) {
@@ -712,12 +567,7 @@ class MangaLensViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun deleteHistoryPage(bookId: String, pageId: String) {
-        synchronized(queueLock) {
-            translationQueue.removeAll { it.bookId == bookId && it.pageId == pageId }
-            if (activeJobBookAndPage == (bookId to pageId)) {
-                activeWorkerTranslateJob?.cancel()
-            }
-        }
+        coordinator.removePage(bookId, pageId)
         viewModelScope.launch {
             val remaining = withContext(Dispatchers.IO) {
                 historyStore.deletePage(bookId, pageId)
@@ -858,7 +708,7 @@ class MangaLensViewModel(application: Application) : AndroidViewModel(applicatio
                         burstBatchPageIds = existingIds + record.id,
                     )
                 }
-                enqueueJob(QueuedTranslationJob(bookId, record.id), front = false)
+                coordinator.enqueue(bookId, record.id, front = false)
             } else {
                 ttsManager.stop()
                 _uiState.update { state ->
@@ -878,7 +728,7 @@ class MangaLensViewModel(application: Application) : AndroidViewModel(applicatio
                         bookPageCounts = updatedCounts,
                     )
                 }
-                enqueueJob(QueuedTranslationJob(bookId, record.id), front = true)
+                coordinator.enqueue(bookId, record.id, front = true)
             }
         }
     }
@@ -936,7 +786,7 @@ class MangaLensViewModel(application: Application) : AndroidViewModel(applicatio
                         bookPageCounts = updatedCounts,
                     )
                 }
-                enqueueJob(QueuedTranslationJob(bookId, record.id), front = true)
+                coordinator.enqueue(bookId, record.id, front = true)
             }
             return
         }
@@ -1002,7 +852,7 @@ class MangaLensViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
             for (pageId in savedIds) {
-                enqueueJob(QueuedTranslationJob(bookId, pageId), front = false)
+                coordinator.enqueue(bookId, pageId, front = false)
             }
         }
     }
@@ -1031,7 +881,7 @@ class MangaLensViewModel(application: Application) : AndroidViewModel(applicatio
                     translationError = if (isViewing) null else curr.translationError,
                 )
             }
-            enqueueJob(QueuedTranslationJob(bookId, pageId, forcedModelId = modelId), front = true)
+            coordinator.enqueue(bookId, pageId, forcedModelId = modelId, front = true)
         }
     }
 
@@ -1127,12 +977,7 @@ class MangaLensViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun deleteBook(bookId: String) {
         if (bookId == AppPreferences.DEFAULT_BOOK_ID) return
-        synchronized(queueLock) {
-            translationQueue.removeAll { it.bookId == bookId }
-            if (activeJobBookAndPage?.first == bookId) {
-                activeWorkerTranslateJob?.cancel()
-            }
-        }
+        coordinator.removeBook(bookId)
         historyStore.deleteAllPagesForBook(bookId)
         val nextBooks = _uiState.value.books.filterNot { it.id == bookId }
         store.saveBooks(nextBooks)

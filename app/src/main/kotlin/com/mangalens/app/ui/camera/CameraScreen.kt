@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import android.view.MotionEvent
 import android.view.OrientationEventListener
@@ -135,6 +136,8 @@ fun CameraScreen(
     onToggleDoublePage: () -> Unit,
     onOpenBooks: () -> Unit,
     onOpenSettings: () -> Unit,
+    shouldRequestNotificationPermission: () -> Boolean,
+    onNotificationPermissionRequested: () -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -154,10 +157,29 @@ fun CameraScreen(
         hasCameraPermission = granted
     }
 
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { _ ->
+        // Non-blocking: whether granted or denied, background service still runs
+    }
+
+    fun maybeAskNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            hasCameraPermission &&
+            shouldRequestNotificationPermission() &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            onNotificationPermissionRequested()
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
     val galleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetMultipleContents(),
     ) { uris: List<Uri> ->
         if (uris.isNotEmpty()) {
+            if (uris.size > 1) maybeAskNotificationPermission()
             onGalleryImagesPicked(uris)
         }
     }
@@ -646,7 +668,10 @@ fun CameraScreen(
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
                             .background(if (selected) MatchaPrimary else Color.Transparent)
-                            .clickable { onSetCaptureMode(mode) }
+                            .clickable {
+                                if (mode == CaptureMode.BURST) maybeAskNotificationPermission()
+                                onSetCaptureMode(mode)
+                            }
                             .padding(horizontal = 16.dp, vertical = 5.dp),
                         contentAlignment = Alignment.Center,
                     ) {

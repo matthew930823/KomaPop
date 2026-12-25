@@ -130,6 +130,13 @@ class LocalStore(context: Context) {
         return updated
     }
 
+    fun hasAskedNotificationPermission(): Boolean =
+        prefs.getBoolean(KEY_ASKED_NOTIF_PERM, false)
+
+    fun markNotificationPermissionAsked() {
+        prefs.edit().putBoolean(KEY_ASKED_NOTIF_PERM, true).apply()
+    }
+
     fun loadModelConfigs(): List<ModelConfig> {
         val type = object : TypeToken<List<ModelConfig>>() {}.type
         val parsed: List<ModelConfig>? = readJsonAtomic(modelsFile, type)
@@ -209,6 +216,7 @@ class LocalStore(context: Context) {
         private const val KEY_DOUBLE_PAGE = "double_page"
         private const val KEY_CAPTURE_MODE = "capture_mode"
         private const val KEY_ACTIVE_BOOK_ID = "active_book_id"
+        private const val KEY_ASKED_NOTIF_PERM = "asked_notif_perm"
         private const val KEY_MODEL_CATALOG_VERSION = "model_catalog_version"
         private const val CURRENT_MODEL_CATALOG_VERSION = 3
         private const val MAX_RECENT_SUMMARIES = 3

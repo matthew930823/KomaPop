@@ -1,9 +1,12 @@
 package com.mangalens.app
 
+import android.app.NotificationManager
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.view.KeyEvent
 import android.widget.Toast
+import com.mangalens.app.service.TranslationForegroundService
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -32,6 +35,7 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
+        handleNotificationIntent(intent)
 
         setContent {
             MangaLensTheme {
@@ -69,6 +73,8 @@ class MainActivity : ComponentActivity() {
                             onToggleDoublePage = viewModel::toggleDoublePageMode,
                             onOpenBooks = { viewModel.navigateTo(AppScreen.BOOKS) },
                             onOpenSettings = { viewModel.navigateTo(AppScreen.SETTINGS) },
+                            shouldRequestNotificationPermission = viewModel::shouldRequestNotificationPermission,
+                            onNotificationPermissionRequested = viewModel::markNotificationPermissionRequested,
                         )
                     }
 
@@ -162,6 +168,21 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNotificationIntent(intent)
+    }
+
+    private fun handleNotificationIntent(intent: Intent?) {
+        val bookId = intent?.getStringExtra(TranslationForegroundService.EXTRA_OPEN_BOOK_ID) ?: return
+        val pageId = intent.getStringExtra(TranslationForegroundService.EXTRA_OPEN_PAGE_ID)
+        intent.removeExtra(TranslationForegroundService.EXTRA_OPEN_BOOK_ID)
+        intent.removeExtra(TranslationForegroundService.EXTRA_OPEN_PAGE_ID)
+        getSystemService(NotificationManager::class.java)?.cancel(TranslationForegroundService.NOTIF_ID_DONE)
+        viewModel.openPageFromNotification(bookId, pageId)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
