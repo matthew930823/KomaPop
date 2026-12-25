@@ -41,29 +41,6 @@
 
 API Key、書櫃資料與拍下來的書頁都只存在你自己手機裡。App 會直接把照片送往你設定的 Google AI Studio API，沒有中繼伺服器，也不會收集任何使用資料。
 
-## 自行編譯
-
-需要 JDK 17 與 Android SDK（`compileSdk 37` / `minSdk 26`）：
-
-```powershell
-.\gradlew.bat testDebugUnitTest assembleDebug
-```
-
-若要打包簽名版 Release APK，請在專案根目錄建立 `keystore.properties`（已加入 `.gitignore`，不會被提交）：
-
-```properties
-storeFile=/path/to/your-release.jks
-storePassword=你的密碼
-keyAlias=你的別名
-keyPassword=你的密碼
-```
-
-之後執行：
-
-```powershell
-.\gradlew.bat assembleRelease
-```
-
 ## 授權
 
 僅供個人學習與閱讀實體漫畫使用。
