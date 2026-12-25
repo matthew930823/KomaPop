@@ -21,6 +21,7 @@ import com.mangalens.app.ui.history.BookHistoryScreen
 import com.mangalens.app.ui.reader.ReaderScreen
 import com.mangalens.app.ui.settings.SettingsScreen
 import com.mangalens.app.ui.theme.MangaLensTheme
+import com.mangalens.app.ui.vocab.VocabNotebookScreen
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MangaLensViewModel by viewModels()
@@ -49,6 +50,7 @@ class MainActivity : ComponentActivity() {
                     val target = when (uiState.currentScreen) {
                         AppScreen.READER -> uiState.readerReturnScreen
                         AppScreen.HISTORY -> AppScreen.BOOKS
+                        AppScreen.VOCAB -> uiState.vocabReturnScreen
                         else -> AppScreen.CAMERA
                     }
                     viewModel.navigateTo(target)
@@ -91,8 +93,12 @@ class MainActivity : ComponentActivity() {
                             onRetranslate = viewModel::retranslateWithModel,
                             onAcceptGlossary = viewModel::acceptGlossarySuggestions,
                             onSpeakBubble = viewModel::speakBubble,
+                            onSpeakJapaneseText = viewModel::speakJapaneseText,
                             onToggleTtsSpeed = viewModel::toggleTtsSpeed,
                             onStopSpeaking = viewModel::stopSpeaking,
+                            onAnalyzeBubble = viewModel::analyzeBubbleStudy,
+                            onToggleSaveVocab = viewModel::toggleSaveVocab,
+                            onOpenVocabNotebook = { viewModel.openVocabNotebook(AppScreen.READER) },
                             onOpenSettings = { viewModel.navigateTo(AppScreen.SETTINGS) },
                         )
                     }
@@ -111,6 +117,18 @@ class MainActivity : ComponentActivity() {
                             resolveImageFile = viewModel::resolveHistoryImageFile,
                             onOpenBookHistory = viewModel::openBookHistory,
                             onOpenHistoryPage = { rec -> viewModel.openHistoryPage(rec, returnTo = AppScreen.BOOKS) },
+                            onOpenVocabNotebook = { viewModel.openVocabNotebook(AppScreen.BOOKS) },
+                        )
+                    }
+
+                    AppScreen.VOCAB -> {
+                        VocabNotebookScreen(
+                            uiState = uiState,
+                            onBack = { viewModel.navigateTo(uiState.vocabReturnScreen) },
+                            onSpeakText = viewModel::speakJapaneseText,
+                            onToggleTtsSpeed = viewModel::toggleTtsSpeed,
+                            onDeleteCard = viewModel::deleteSavedVocab,
+                            onClearAll = viewModel::clearAllSavedVocab,
                         )
                     }
 

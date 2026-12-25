@@ -131,6 +131,41 @@ data class TranslationResult(
     val attemptsLog: List<ModelAttempt>,
 )
 
+data class VocabItem(
+    val surface: String,
+    val reading: String = "",
+    val baseForm: String = "",
+    val partOfSpeech: String = "",
+    val meaning: String = "",
+    val note: String = "",
+)
+
+data class GrammarPoint(
+    val pattern: String,
+    val explanation: String,
+)
+
+data class SentenceStudyBreakdown(
+    val fullReading: String = "",
+    val vocabulary: List<VocabItem> = emptyList(),
+    val grammar: List<GrammarPoint> = emptyList(),
+    val nuanceNote: String = "",
+)
+
+data class SavedVocabCard(
+    val id: String,
+    val surface: String,
+    val reading: String,
+    val baseForm: String,
+    val partOfSpeech: String,
+    val meaning: String,
+    val note: String = "",
+    val exampleJp: String = "",
+    val exampleZh: String = "",
+    val bookTitle: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis(),
+)
+
 data class TranslatedPageRecord(
     val id: String,
     val bookId: String,
@@ -142,9 +177,13 @@ data class TranslatedPageRecord(
     val newGlossarySuggestions: List<GlossaryEntry> = emptyList(),
     val status: PageTranslationStatus? = PageTranslationStatus.DONE,
     val errorMessage: String? = null,
+    val studyBreakdowns: Map<String, SentenceStudyBreakdown>? = null,
 ) {
     val effectiveStatus: PageTranslationStatus
         get() = status ?: PageTranslationStatus.DONE
+
+    fun breakdownFor(bubbleId: Int): SentenceStudyBreakdown? =
+        studyBreakdowns?.get(bubbleId.toString())
 }
 
 data class AppPreferences(

@@ -5,6 +5,7 @@ import com.google.gson.reflect.TypeToken
 import com.mangalens.app.data.model.GlossaryEntry
 import com.mangalens.app.data.model.MangaBubble
 import com.mangalens.app.data.model.PageTranslationStatus
+import com.mangalens.app.data.model.SentenceStudyBreakdown
 import com.mangalens.app.data.model.TranslatedPageRecord
 import java.io.File
 import java.io.FileOutputStream
@@ -136,6 +137,30 @@ class HistoryStore(private val rootDir: File) {
                     status = status,
                     errorMessage = errorMessage,
                 )
+                updatedRecord = next
+                next
+            } else {
+                record
+            }
+        }
+        if (updatedRecord != null) {
+            writeJsonAtomic(pagesJsonFile(bookId), nextList)
+        }
+        return updatedRecord
+    }
+
+    fun saveStudyBreakdown(
+        bookId: String,
+        pageId: String,
+        bubbleId: Int,
+        breakdown: SentenceStudyBreakdown,
+    ): TranslatedPageRecord? = synchronized(lock) {
+        val existing = loadPagesUnlocked(bookId)
+        var updatedRecord: TranslatedPageRecord? = null
+        val nextList = existing.map { record ->
+            if (record.id == pageId) {
+                val nextBreakdowns = record.studyBreakdowns.orEmpty() + (bubbleId.toString() to breakdown)
+                val next = record.copy(studyBreakdowns = nextBreakdowns)
                 updatedRecord = next
                 next
             } else {

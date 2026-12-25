@@ -7,6 +7,9 @@ import com.google.gson.JsonParser
 import com.mangalens.app.data.router.ModelCallOutcome
 import com.mangalens.app.data.router.ModelConfig
 import com.mangalens.app.data.router.ModelInvoker
+import com.mangalens.app.data.router.StudyCallOutcome
+import com.mangalens.app.data.router.StudyInvoker
+import com.mangalens.app.data.router.StudyRequest
 import com.mangalens.app.data.router.TranslationRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -42,7 +45,7 @@ class GeminiApiClient(
         .writeTimeout(20, TimeUnit.SECONDS)
         .readTimeout(28, TimeUnit.SECONDS)
         .build(),
-) : ModelInvoker {
+) : ModelInvoker, StudyInvoker {
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val profileCache = ConcurrentHashMap<String, ModelPayloadProfile>()
@@ -104,19 +107,96 @@ class GeminiApiClient(
         }
     }
 
+    override suspend fun invokeStudy(
+        model: ModelConfig,
+        request: StudyRequest,
+    ): StudyCallOutcome = withContext(Dispatchers.IO) {
+        val startMs = System.currentTimeMillis()
+        val promptPair = StudyPromptBuilder.build(
+            japaneseText = request.japaneseText,
+            translatedText = request.translatedText,
+            speaker = request.speaker,
+            bookTitle = request.bookTitle,
+        )
+
+        var profile = profileCache[model.id] ?: defaultProfileFor(model)
+        var attemptResult = executeWithProfile(
+            modelId = model.id,
+            apiKey = request.apiKey,
+            promptPair = promptPair,
+            base64Image = null,
+            profile = profile,
+            isDoublePage = false,
+            maxOutputTokensOverride = 2048,
+            temperatureOverride = 0.2,
+        )
+
+        var downgrades = 0
+        while (attemptResult is RawHttpResult.HttpError && attemptResult.code == 400 && downgrades < 2) {
+            val nextProfile = downgradeProfileOn400(profile, attemptResult.body) ?: break
+            if (nextProfile == profile) break
+            profile = nextProfile
+            profileCache[model.id] = profile
+            downgrades++
+            attemptResult = executeWithProfile(
+                modelId = model.id,
+                apiKey = request.apiKey,
+                promptPair = promptPair,
+                base64Image = null,
+                profile = profile,
+                isDoublePage = false,
+                maxOutputTokensOverride = 2048,
+                temperatureOverride = 0.2,
+            )
+        }
+
+        if (attemptResult is RawHttpResult.HttpSuccess) {
+            profileCache[model.id] = profile
+        }
+
+        val latencyMs = System.currentTimeMillis() - startMs
+
+        when (attemptResult) {
+            is RawHttpResult.NetworkError -> {
+                StudyCallOutcome.TransientError(0, "網路連線失敗：${attemptResult.message}")
+            }
+            is RawHttpResult.HttpSuccess -> {
+                when (val parsed = StudyResponseParser.parseGenerateContentResponse(attemptResult.body)) {
+                    is ParsedStudyResponse.Success -> StudyCallOutcome.Success(parsed.breakdown, latencyMs)
+                    is ParsedStudyResponse.Error -> StudyCallOutcome.TransientError(200, parsed.message)
+                }
+            }
+            is RawHttpResult.HttpError -> when (val classified = classifyHttpError(attemptResult)) {
+                is ModelCallOutcome.InvalidApiKey -> StudyCallOutcome.InvalidApiKey(classified.rawMessage)
+                is ModelCallOutcome.ModelUnavailable -> StudyCallOutcome.ModelUnavailable(classified.httpCode, classified.reason)
+                is ModelCallOutcome.RateLimited -> StudyCallOutcome.RateLimited(
+                    isDailyQuota = classified.isDailyQuota,
+                    retryAfterSeconds = classified.retryAfterSeconds,
+                    rawMessage = classified.rawMessage,
+                )
+                is ModelCallOutcome.TransientError -> StudyCallOutcome.TransientError(classified.httpCode, classified.rawMessage)
+                is ModelCallOutcome.Success -> StudyCallOutcome.TransientError(500, "非預期狀態")
+            }
+        }
+    }
+
     private fun executeWithProfile(
         modelId: String,
         apiKey: String,
         promptPair: MangaPromptPair,
-        base64Image: String,
+        base64Image: String?,
         profile: ModelPayloadProfile,
         isDoublePage: Boolean,
+        maxOutputTokensOverride: Int? = null,
+        temperatureOverride: Double? = null,
     ): RawHttpResult {
         val payload = buildPayloadJson(
             promptPair = promptPair,
             base64Image = base64Image,
             profile = profile,
             isDoublePage = isDoublePage,
+            maxOutputTokensOverride = maxOutputTokensOverride,
+            temperatureOverride = temperatureOverride,
         )
         return executePost(modelId, apiKey, payload)
     }
@@ -179,9 +259,11 @@ class GeminiApiClient(
 
     private fun buildPayloadJson(
         promptPair: MangaPromptPair,
-        base64Image: String,
+        base64Image: String?,
         profile: ModelPayloadProfile,
         isDoublePage: Boolean,
+        maxOutputTokensOverride: Int? = null,
+        temperatureOverride: Double? = null,
     ): String {
         val root = JsonObject()
 
@@ -208,17 +290,19 @@ class GeminiApiClient(
                         "parts",
                         JsonArray().apply {
                             add(JsonObject().apply { addProperty("text", userText) })
-                            add(
-                                JsonObject().apply {
-                                    add(
-                                        "inline_data",
-                                        JsonObject().apply {
-                                            addProperty("mime_type", "image/jpeg")
-                                            addProperty("data", base64Image)
-                                        },
-                                    )
-                                },
-                            )
+                            if (!base64Image.isNullOrEmpty()) {
+                                add(
+                                    JsonObject().apply {
+                                        add(
+                                            "inline_data",
+                                            JsonObject().apply {
+                                                addProperty("mime_type", "image/jpeg")
+                                                addProperty("data", base64Image)
+                                            },
+                                        )
+                                    },
+                                )
+                            }
                         },
                     )
                 },
@@ -227,8 +311,8 @@ class GeminiApiClient(
         root.add("contents", contents)
 
         val generationConfig = JsonObject().apply {
-            addProperty("temperature", 0.25)
-            addProperty("maxOutputTokens", if (isDoublePage) 6144 else 4096)
+            addProperty("temperature", temperatureOverride ?: 0.25)
+            addProperty("maxOutputTokens", maxOutputTokensOverride ?: if (isDoublePage) 6144 else 4096)
             if (profile.useJsonMimeType) {
                 addProperty("responseMimeType", "application/json")
             }

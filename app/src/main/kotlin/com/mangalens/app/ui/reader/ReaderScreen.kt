@@ -33,8 +33,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -45,7 +47,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
@@ -93,6 +98,9 @@ import com.mangalens.app.data.model.MangaBubble
 import com.mangalens.app.data.model.OverlayDirectionPref
 import com.mangalens.app.data.model.PageTranslationStatus
 import com.mangalens.app.data.model.ReadingViewMode
+import com.mangalens.app.data.model.SentenceStudyBreakdown
+import com.mangalens.app.data.model.VocabItem
+import com.mangalens.app.data.storage.VocabStore
 import com.mangalens.app.ui.MangaLensUiState
 import com.mangalens.app.ui.theme.CoralOnTertiaryContainer
 import com.mangalens.app.ui.theme.CoralTertiary
@@ -134,8 +142,12 @@ fun ReaderScreen(
     onRetranslate: (String?) -> Unit,
     onAcceptGlossary: (List<GlossaryEntry>) -> Unit,
     onSpeakBubble: (Int, String) -> Unit,
+    onSpeakJapaneseText: (Int, String) -> Unit,
     onToggleTtsSpeed: () -> Unit,
     onStopSpeaking: () -> Unit,
+    onAnalyzeBubble: (MangaBubble, Boolean) -> Unit,
+    onToggleSaveVocab: (VocabItem, MangaBubble) -> Unit,
+    onOpenVocabNotebook: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -483,8 +495,14 @@ fun ReaderScreen(
                                             bubble = bubble,
                                             selected = bubble.id == uiState.selectedBubbleId,
                                             isSpeaking = bubble.id == uiState.speakingBubbleId,
+                                            hasBreakdown = uiState.currentPageBreakdowns.containsKey(bubble.id),
                                             onClick = { onSelectBubble(bubble.id) },
                                             onSpeak = { onSpeakBubble(bubble.id, bubble.japaneseText) },
+                                            onStudy = {
+                                                onSelectBubble(bubble.id)
+                                                overlayInspectedBubble = bubble
+                                                onAnalyzeBubble(bubble, false)
+                                            },
                                             onCopy = { copyText(context, bubble.translatedText) },
                                         )
                                     }
@@ -649,9 +667,13 @@ fun ReaderScreen(
         }
     }
 
-    // Bubble Detail Bottom Sheet (Stitch Screen 2 + Japanese TTS playback)
+    // Bubble Detail Bottom Sheet (Stitch Screen 2 + Japanese TTS + Vocab/Grammar Breakdown)
     overlayInspectedBubble?.let { bubble ->
         val isSpeakingThis = uiState.speakingBubbleId == bubble.id
+        val breakdown = uiState.currentPageBreakdowns[bubble.id]
+        val isAnalyzingThis = uiState.analyzingBubbleId == bubble.id
+        val studyError = if (uiState.studyErrorBubbleId == bubble.id) uiState.studyErrorMessage else null
+        val savedKeys = uiState.savedVocabKeys
         ModalBottomSheet(
             onDismissRequest = {
                 if (isSpeakingThis) onStopSpeaking()
@@ -664,6 +686,7 @@ fun ReaderScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 18.dp)
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -777,7 +800,98 @@ fun ReaderScreen(
                                 fontWeight = FontWeight.Medium,
                             )
                         }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    if (breakdown != null) MatchaSecondaryContainer else NightInkContainer,
+                                )
+                                .border(
+                                    1.dp,
+                                    if (breakdown != null || isAnalyzingThis) MatchaPrimary else InkOutlineVariant,
+                                    RoundedCornerShape(6.dp),
+                                )
+                                .clickable(enabled = !isAnalyzingThis) {
+                                    onAnalyzeBubble(bubble, breakdown != null)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                        ) {
+                            if (isAnalyzingThis) {
+                                CircularProgressIndicator(
+                                    color = MatchaPrimary,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    text = "解析中...",
+                                    color = MatchaPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.School,
+                                    contentDescription = "解析單字文法",
+                                    tint = if (breakdown != null) MatchaPrimary else InkText,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text(
+                                    text = if (breakdown != null) "重新解析" else "單字文法",
+                                    color = if (breakdown != null) MatchaPrimary else InkText,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
                     }
+                }
+
+                // Error box for study breakdown
+                if (studyError != null) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = ErrorContainerRed.copy(alpha = 0.75f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = studyError,
+                                color = OnErrorContainerRose,
+                                fontSize = 12.sp,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = { onAnalyzeBubble(bubble, true) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text("重試", color = PaperCream, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
+                // On-demand Japanese Vocabulary & Grammar Breakdown Section
+                breakdown?.let { study ->
+                    StudyBreakdownSection(
+                        study = study,
+                        bubble = bubble,
+                        savedVocabKeys = savedKeys,
+                        speakingBubbleId = uiState.speakingBubbleId,
+                        savedCount = uiState.savedVocabCards.size,
+                        onSpeakWord = onSpeakJapaneseText,
+                        onToggleSave = onToggleSaveVocab,
+                        onOpenNotebook = {
+                            overlayInspectedBubble = null
+                            onOpenVocabNotebook()
+                        },
+                    )
                 }
 
                 if (bubble.readingHint.isNotBlank() || bubble.note.isNotBlank()) {
@@ -1024,12 +1138,233 @@ private fun ZoomableMangaViewport(
 }
 
 @Composable
+private fun StudyBreakdownSection(
+    study: SentenceStudyBreakdown,
+    bubble: MangaBubble,
+    savedVocabKeys: Set<String>,
+    speakingBubbleId: Int?,
+    savedCount: Int,
+    onSpeakWord: (Int, String) -> Unit,
+    onToggleSave: (VocabItem, MangaBubble) -> Unit,
+    onOpenNotebook: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (study.fullReading.isNotBlank()) {
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = NightInkContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, InkOutlineVariant, RoundedCornerShape(6.dp)),
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text("整句讀音", color = MatchaPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text(study.fullReading, color = PaperCream, fontSize = 13.sp, lineHeight = 19.sp)
+                }
+            }
+        }
+
+        if (study.vocabulary.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("重點單字", color = InkText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                if (savedCount > 0) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .clickable { onOpenNotebook() }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = "查看單字本（$savedCount）",
+                            color = MatchaPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MatchaPrimary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
+            }
+
+            study.vocabulary.forEach { item ->
+                val key = VocabStore.dedupKey(item.surface, item.baseForm, item.reading)
+                val isSaved = key in savedVocabKeys
+                val wordAudioId = -(key.hashCode() and 0x3fffffff) - 1000
+                val isSpeakingWord = speakingBubbleId == wordAudioId
+
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = NightInkContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, InkOutlineVariant, RoundedCornerShape(6.dp)),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 11.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = item.surface,
+                                    color = PaperCream,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                if (item.reading.isNotBlank() && item.reading != item.surface) {
+                                    Text(
+                                        text = item.reading,
+                                        color = InkTextMuted,
+                                        fontSize = 11.sp,
+                                    )
+                                }
+                                if (item.partOfSpeech.isNotBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(3.dp),
+                                        color = NightInkHigh,
+                                    ) {
+                                        Text(
+                                            text = item.partOfSpeech,
+                                            color = InkTextMuted,
+                                            fontSize = 10.sp,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            if (item.baseForm.isNotBlank() && item.baseForm != item.surface) {
+                                Text(
+                                    text = "原形：${item.baseForm}",
+                                    color = MatchaPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                            Text(
+                                text = item.meaning,
+                                color = InkText,
+                                fontSize = 13.sp,
+                            )
+                            if (item.note.isNotBlank()) {
+                                Text(
+                                    text = item.note,
+                                    color = InkTextMuted,
+                                    fontSize = 11.sp,
+                                    lineHeight = 16.sp,
+                                )
+                            }
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    val speakTarget = item.baseForm.ifBlank { item.surface }
+                                    onSpeakWord(wordAudioId, speakTarget.ifBlank { item.surface })
+                                },
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (isSpeakingWord) Icons.Default.Stop else Icons.AutoMirrored.Filled.VolumeUp,
+                                    contentDescription = "唸單字",
+                                    tint = if (isSpeakingWord) MatchaPrimary else InkTextMuted,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = { onToggleSave(item, bubble) },
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (isSaved) Icons.Default.Star else Icons.Default.StarBorder,
+                                    contentDescription = if (isSaved) "取消收藏" else "收藏單字",
+                                    tint = if (isSaved) MatchaPrimary else InkTextMuted,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (study.grammar.isNotEmpty() || study.nuanceNote.isNotBlank()) {
+            Text("文法與語氣", color = InkText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = NightInkContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, InkOutlineVariant, RoundedCornerShape(6.dp)),
+            ) {
+                Column(
+                    modifier = Modifier.padding(11.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    study.grammar.forEachIndexed { idx, gp ->
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = gp.pattern,
+                                color = MatchaPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = gp.explanation,
+                                color = InkText,
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp,
+                            )
+                        }
+                        if (idx < study.grammar.lastIndex || study.nuanceNote.isNotBlank()) {
+                            HorizontalDivider(color = InkOutlineVariant, thickness = 1.dp)
+                        }
+                    }
+                    if (study.nuanceNote.isNotBlank()) {
+                        Text(
+                            text = "語氣：${study.nuanceNote}",
+                            color = PaperCream.copy(alpha = 0.9f),
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ScriptBubbleCard(
     bubble: MangaBubble,
     selected: Boolean,
     isSpeaking: Boolean,
+    hasBreakdown: Boolean,
     onClick: () -> Unit,
     onSpeak: () -> Unit,
+    onStudy: () -> Unit,
     onCopy: () -> Unit,
 ) {
     Surface(
@@ -1096,6 +1431,36 @@ private fun ScriptBubbleCard(
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     if (bubble.japaneseText.isNotBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(
+                                    if (hasBreakdown) MatchaSecondaryContainer else NightInkContainer,
+                                )
+                                .border(
+                                    1.dp,
+                                    if (hasBreakdown) MatchaPrimary else InkOutlineVariant,
+                                    RoundedCornerShape(4.dp),
+                                )
+                                .clickable { onStudy() }
+                                .padding(horizontal = 6.dp, vertical = 3.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.School,
+                                contentDescription = "單字文法",
+                                tint = if (hasBreakdown) MatchaPrimary else InkTextMuted,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = "文法",
+                                color = if (hasBreakdown) MatchaPrimary else InkTextMuted,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(2.dp))
                         IconButton(
                             onClick = onSpeak,
                             modifier = Modifier.size(28.dp),

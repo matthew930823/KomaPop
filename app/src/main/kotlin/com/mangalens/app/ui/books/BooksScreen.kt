@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.School
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -105,6 +106,7 @@ fun BooksScreen(
     resolveImageFile: (TranslatedPageRecord) -> File,
     onOpenBookHistory: (String) -> Unit,
     onOpenHistoryPage: (TranslatedPageRecord) -> Unit,
+    onOpenVocabNotebook: () -> Unit,
 ) {
     val activeBook = uiState.activeBook
     var quickTitleDraft by remember(activeBook.id) {
@@ -133,29 +135,59 @@ fun BooksScreen(
                 .background(NightInkLow)
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Box(
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(NightInkContainer)
+                        .border(1.dp, InkOutlineVariant, RoundedCornerShape(6.dp))
+                        .clickable { onBack() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "返回",
+                        tint = InkText,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Text(
+                    text = "書櫃與翻譯記憶",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = InkText,
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier
-                    .size(36.dp)
                     .clip(RoundedCornerShape(6.dp))
                     .background(NightInkContainer)
                     .border(1.dp, InkOutlineVariant, RoundedCornerShape(6.dp))
-                    .clickable { onBack() },
-                contentAlignment = Alignment.Center,
+                    .clickable { onOpenVocabNotebook() }
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "返回",
-                    tint = InkText,
-                    modifier = Modifier.size(18.dp),
+                    imageVector = Icons.Default.School,
+                    contentDescription = "單字本",
+                    tint = MatchaPrimary,
+                    modifier = Modifier.size(16.dp),
+                )
+                val vocabCount = uiState.savedVocabCards.size
+                Text(
+                    text = if (vocabCount > 0) "單字本 ($vocabCount)" else "單字本",
+                    color = InkText,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
-            Text(
-                text = "書櫃與翻譯記憶",
-                style = MaterialTheme.typography.titleLarge,
-                color = InkText,
-            )
         }
         HorizontalDivider(color = InkOutlineVariant, thickness = 1.dp)
 

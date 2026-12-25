@@ -2,10 +2,13 @@ package com.mangalens.app
 
 import com.mangalens.app.data.model.BubbleType
 import com.mangalens.app.data.model.GlossaryEntry
+import com.mangalens.app.data.model.GrammarPoint
 import com.mangalens.app.data.model.MangaBubble
 import com.mangalens.app.data.model.NormalizedBox
 import com.mangalens.app.data.model.PageTranslationStatus
+import com.mangalens.app.data.model.SentenceStudyBreakdown
 import com.mangalens.app.data.model.TextOrientation
+import com.mangalens.app.data.model.VocabItem
 import com.mangalens.app.data.storage.HistoryStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -205,5 +208,35 @@ class HistoryStoreTest {
         val loaded = store.loadPages("hanako")
         assertEquals(1, loaded.size)
         assertEquals(PageTranslationStatus.DONE, loaded[0].effectiveStatus)
+        assertNull(loaded[0].breakdownFor(1))
+    }
+
+    @Test
+    fun savesAndLoadsStudyBreakdownPerBubble() {
+        val store = HistoryStore(tempFolder.newFolder("history_study"))
+        val p = store.saveNewPage(
+            bookId = "hanako",
+            jpegBytes = byteArrayOf(7),
+            isDoublePage = false,
+            pageSummary = "開場",
+            bubbles = listOf(sampleBubble(1, "妳知道嗎？")),
+            newGlossarySuggestions = emptyList(),
+            createdAtMillis = 1000L,
+        )
+        val breakdown = SentenceStudyBreakdown(
+            fullReading = "しってる？",
+            vocabulary = listOf(VocabItem("知ってる", "しってる", "知っている", "動詞", "知道")),
+            grammar = listOf(GrammarPoint("～てる", "口語縮略")),
+            nuanceNote = "輕鬆口語",
+        )
+        val updated = store.saveStudyBreakdown("hanako", p.id, 1, breakdown)
+        assertNotNull(updated)
+
+        val reloaded = store.loadPages("hanako").first()
+        val loadedStudy = reloaded.breakdownFor(1)
+        assertNotNull(loadedStudy)
+        assertEquals("しってる？", loadedStudy!!.fullReading)
+        assertEquals("知っている", loadedStudy.vocabulary[0].baseForm)
+        assertNull(reloaded.breakdownFor(2))
     }
 }

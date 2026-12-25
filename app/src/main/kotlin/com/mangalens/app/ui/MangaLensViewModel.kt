@@ -11,13 +11,17 @@ import com.mangalens.app.data.model.AppPreferences
 import com.mangalens.app.data.model.CaptureMode
 import com.mangalens.app.data.model.GlossaryEntry
 import com.mangalens.app.data.model.MangaBook
+import com.mangalens.app.data.model.MangaBubble
 import com.mangalens.app.data.model.ModelAttempt
 import com.mangalens.app.data.model.OverlayDirectionPref
 import com.mangalens.app.data.model.PageTranslationStatus
 import com.mangalens.app.data.model.ReadingViewMode
+import com.mangalens.app.data.model.SavedVocabCard
+import com.mangalens.app.data.model.SentenceStudyBreakdown
 import com.mangalens.app.data.model.TranslatedPageRecord
 import com.mangalens.app.data.model.TranslationResult
 import com.mangalens.app.data.model.TranslationStyle
+import com.mangalens.app.data.model.VocabItem
 import com.mangalens.app.data.queue.BurstProgressSummary
 import com.mangalens.app.data.queue.computeBurstProgress
 import com.mangalens.app.data.router.DefaultModelCatalog
@@ -26,10 +30,13 @@ import com.mangalens.app.data.router.ModelConfig
 import com.mangalens.app.data.router.ModelFallbackRouter
 import com.mangalens.app.data.router.ModelRuntimeState
 import com.mangalens.app.data.router.RouterResult
+import com.mangalens.app.data.router.StudyRequest
+import com.mangalens.app.data.router.StudyRouterResult
 import com.mangalens.app.data.router.TranslationRequest
 import com.mangalens.app.data.router.computeAvailability
 import com.mangalens.app.data.storage.HistoryStore
 import com.mangalens.app.data.storage.LocalStore
+import com.mangalens.app.data.storage.VocabStore
 import com.mangalens.app.util.ImageProcessor
 import com.mangalens.app.util.JapaneseTtsManager
 import kotlinx.coroutines.CancellationException
@@ -50,6 +57,7 @@ enum class AppScreen {
     READER,
     BOOKS,
     HISTORY,
+    VOCAB,
     SETTINGS,
 }
 
@@ -81,9 +89,17 @@ data class MangaLensUiState(
     val activeBookPages: List<TranslatedPageRecord> = emptyList(),
     val currentHistoryPageId: String? = null,
     val readerReturnScreen: AppScreen = AppScreen.CAMERA,
+    val vocabReturnScreen: AppScreen = AppScreen.BOOKS,
     val burstBatchBookId: String? = null,
     val burstBatchPageIds: List<String> = emptyList(),
+    val savedVocabCards: List<SavedVocabCard> = emptyList(),
+    val currentPageBreakdowns: Map<Int, SentenceStudyBreakdown> = emptyMap(),
+    val analyzingBubbleId: Int? = null,
+    val studyErrorBubbleId: Int? = null,
+    val studyErrorMessage: String? = null,
 ) {
+    val savedVocabKeys: Set<String>
+        get() = savedVocabCards.map { VocabStore.dedupKey(it.surface, it.baseForm, it.reading) }.toSet()
     val activeBook: MangaBook
         get() = books.firstOrNull { it.id == preferences.activeBookId }
             ?: books.firstOrNull()
@@ -123,8 +139,9 @@ private data class QueuedTranslationJob(
 class MangaLensViewModel(application: Application) : AndroidViewModel(application) {
     private val store = LocalStore(application)
     private val historyStore = HistoryStore(File(application.filesDir, "history"))
+    private val vocabStore = VocabStore(application.filesDir)
     private val apiClient = GeminiApiClient()
-    private val router = ModelFallbackRouter(invoker = apiClient)
+    private val router = ModelFallbackRouter(invoker = apiClient, studyInvoker = apiClient)
     private val ttsManager = JapaneseTtsManager(application)
 
     private val _uiState = MutableStateFlow(MangaLensUiState())
@@ -153,6 +170,7 @@ class MangaLensViewModel(application: Application) : AndroidViewModel(applicatio
             ?: AppPreferences.DEFAULT_BOOK_ID
         val counts = historyStore.loadPageCounts(books.map { it.id })
         val activePages = historyStore.loadPages(activeId)
+        val vocabCards = vocabStore.loadAll()
 
         _uiState.value = MangaLensUiState(
             preferences = prefs,
@@ -162,6 +180,7 @@ class MangaLensViewModel(application: Application) : AndroidViewModel(applicatio
             viewMode = prefs.defaultViewMode,
             bookPageCounts = counts,
             activeBookPages = activePages,
+            savedVocabCards = vocabCards,
         )
 
         viewModelScope.launch {
@@ -345,6 +364,10 @@ class MangaLensViewModel(application: Application) : AndroidViewModel(applicatio
                         translationResult = if (isViewingPage) result.result else state.translationResult,
                         translationError = if (isViewingPage) null else state.translationError,
                         selectedBubbleId = if (isViewingPage) null else state.selectedBubbleId,
+                        currentPageBreakdowns = if (isViewingPage) emptyMap() else state.currentPageBreakdowns,
+                        analyzingBubbleId = if (isViewingPage) null else state.analyzingBubbleId,
+                        studyErrorBubbleId = if (isViewingPage) null else state.studyErrorBubbleId,
+                        studyErrorMessage = if (isViewingPage) null else state.studyErrorMessage,
                     )
                 }
             }
@@ -406,6 +429,146 @@ class MangaLensViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.update {
                 it.copy(statusBanner = "手機尚未安裝日文語音包，請到系統設定 → 語言與語音輸出下載日文語音")
             }
+        }
+    }
+
+    fun speakJapaneseText(keyId: Int, japaneseText: String) {
+        speakBubble(keyId, japaneseText)
+    }
+
+    fun openVocabNotebook(returnTo: AppScreen) {
+        ttsManager.stop()
+        _uiState.update {
+            it.copy(
+                vocabReturnScreen = returnTo,
+                currentScreen = AppScreen.VOCAB,
+                statusBanner = null,
+            )
+        }
+    }
+
+    fun analyzeBubbleStudy(bubble: MangaBubble, forceRefresh: Boolean = false) {
+        val jp = bubble.japaneseText.trim()
+        if (jp.isEmpty()) return
+        val snapshot = _uiState.value
+        if (!forceRefresh && snapshot.currentPageBreakdowns.containsKey(bubble.id)) return
+        if (snapshot.analyzingBubbleId == bubble.id) return
+
+        val bookId = snapshot.activeBook.id
+        val pageId = snapshot.currentHistoryPageId
+        val bookTitle = if (snapshot.activeBook.id == AppPreferences.DEFAULT_BOOK_ID) "" else snapshot.activeBook.title
+
+        _uiState.update {
+            it.copy(
+                analyzingBubbleId = bubble.id,
+                studyErrorBubbleId = null,
+                studyErrorMessage = null,
+            )
+        }
+
+        viewModelScope.launch {
+            val req = StudyRequest(
+                apiKey = snapshot.preferences.apiKey,
+                japaneseText = jp,
+                translatedText = bubble.translatedText,
+                speaker = bubble.speaker,
+                bookTitle = bookTitle,
+            )
+            val result = withContext(Dispatchers.IO) {
+                router.analyzeSentence(
+                    models = _uiState.value.modelConfigs,
+                    stateMap = _uiState.value.modelStates,
+                    request = req,
+                    onStateChanged = { updatedStates ->
+                        store.saveModelStates(updatedStates)
+                        _uiState.update { st -> st.copy(modelStates = updatedStates) }
+                    },
+                )
+            }
+            when (result) {
+                is StudyRouterResult.Success -> {
+                    var updatedPages: List<TranslatedPageRecord>? = null
+                    if (pageId != null) {
+                        withContext(Dispatchers.IO) {
+                            historyStore.saveStudyBreakdown(bookId, pageId, bubble.id, result.breakdown)
+                            updatedPages = historyStore.loadPages(bookId)
+                        }
+                    }
+                    _uiState.update { state ->
+                        val isSamePage = state.currentHistoryPageId == pageId
+                        state.copy(
+                            modelStates = result.updatedStates,
+                            activeBookPages = if (updatedPages != null && state.activeBook.id == bookId) {
+                                updatedPages!!
+                            } else {
+                                state.activeBookPages
+                            },
+                            currentPageBreakdowns = if (isSamePage) {
+                                state.currentPageBreakdowns + (bubble.id to result.breakdown)
+                            } else {
+                                state.currentPageBreakdowns
+                            },
+                            analyzingBubbleId = if (state.analyzingBubbleId == bubble.id) null else state.analyzingBubbleId,
+                            studyErrorBubbleId = null,
+                            studyErrorMessage = null,
+                        )
+                    }
+                }
+
+                is StudyRouterResult.Failure -> {
+                    _uiState.update { state ->
+                        state.copy(
+                            modelStates = result.updatedStates,
+                            analyzingBubbleId = if (state.analyzingBubbleId == bubble.id) null else state.analyzingBubbleId,
+                            studyErrorBubbleId = bubble.id,
+                            studyErrorMessage = result.message,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun toggleSaveVocab(item: VocabItem, bubble: MangaBubble) {
+        val activeBook = _uiState.value.activeBook
+        val card = SavedVocabCard(
+            id = UUID.randomUUID().toString(),
+            surface = item.surface,
+            reading = item.reading,
+            baseForm = item.baseForm,
+            partOfSpeech = item.partOfSpeech,
+            meaning = item.meaning,
+            note = item.note,
+            exampleJp = bubble.japaneseText,
+            exampleZh = bubble.translatedText,
+            bookTitle = if (activeBook.id == AppPreferences.DEFAULT_BOOK_ID) "" else activeBook.title,
+        )
+        viewModelScope.launch {
+            val (updated, saved) = withContext(Dispatchers.IO) { vocabStore.toggleSave(card) }
+            _uiState.update {
+                it.copy(
+                    savedVocabCards = updated,
+                    statusBanner = if (saved) {
+                        "已收藏「${item.surface}」到單字本"
+                    } else {
+                        "已從單字本移除「${item.surface}」"
+                    },
+                )
+            }
+        }
+    }
+
+    fun deleteSavedVocab(cardId: String) {
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) { vocabStore.delete(cardId) }
+            _uiState.update { it.copy(savedVocabCards = updated) }
+        }
+    }
+
+    fun clearAllSavedVocab() {
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) { vocabStore.clearAll() }
+            _uiState.update { it.copy(savedVocabCards = updated, statusBanner = "已清空單字本") }
         }
     }
 
@@ -511,6 +674,11 @@ class MangaLensViewModel(application: Application) : AndroidViewModel(applicatio
                 null
             }
 
+            val loadedBreakdowns = latestRecord.studyBreakdowns
+                ?.mapNotNull { (k, v) -> k.toIntOrNull()?.let { it to v } }
+                ?.toMap()
+                .orEmpty()
+
             _uiState.update { state ->
                 state.copy(
                     currentScreen = AppScreen.READER,
@@ -523,6 +691,10 @@ class MangaLensViewModel(application: Application) : AndroidViewModel(applicatio
                     currentHistoryPageId = latestRecord.id,
                     selectedBubbleId = null,
                     peekOriginal = false,
+                    currentPageBreakdowns = loadedBreakdowns,
+                    analyzingBubbleId = null,
+                    studyErrorBubbleId = null,
+                    studyErrorMessage = null,
                 )
             }
         }
